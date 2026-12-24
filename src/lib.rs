@@ -42,6 +42,7 @@ pub use events::{Event, Events};
 pub const MAX_DATA: usize = 16 * 1024;
 
 /// What a listener asked to hear.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) struct Filter {
     pub(crate) source: Option<String>,
     pub(crate) name: Option<String>,

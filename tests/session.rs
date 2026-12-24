@@ -107,12 +107,13 @@ fn address(socket: &Path) -> String {
     format!("unix:path={}", socket.display())
 }
 
+/// An example, built by `cargo test` in the folder of the profile, above this very binary.
 fn example(name: &str) -> PathBuf {
-    // target/debug/deps/session-… -> target/debug/examples/…
-    let mut path = std::env::current_exe().unwrap();
-    path.pop();
-    path.pop();
-    path.join("examples").join(name)
+    let this = std::env::current_exe().unwrap();
+    let mut paths = this
+        .ancestors()
+        .map(|folder| folder.join("examples").join(name));
+    paths.find(|path| path.is_file()).unwrap()
 }
 
 struct Killed(Child);
