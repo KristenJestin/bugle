@@ -47,6 +47,7 @@ Your system already has a channel for this. bugle gives it two calls.
 - **It never gets in the way.** Nobody listening, no channel on this machine, a channel that hangs:
   `emit` returns, within a quarter of a second at worst, and your program goes on.
 - **It costs nothing while nothing happens.** A listener sleeps until the system wakes it.
+  Only a program that asks to hear everything (`listen_all`) is woken by each signal of the session.
 
 ## What it is not
 
