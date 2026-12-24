@@ -157,20 +157,58 @@ impl Listener {
     }
 }
 
-/// A bus of the test's own, ready.
-fn start_bus(folder: &Folder) -> Killed {
-    let mut child = Command::new("dbus-daemon")
-        .args(["--session", "--nofork", "--print-address", "--address"])
-        .arg(address(&folder.socket()))
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("dbus-daemon is needed by the tests");
-    let mut line = String::new();
-    BufReader::new(child.stdout.take().unwrap())
-        .read_line(&mut line)
-        .unwrap();
-    assert!(line.starts_with("unix:path="), "{line:?}");
-    Killed(child)
+/// A bus of the test's own.
+struct Bus(Killed);
+
+/// Starts a bus on the socket of the folder, and waits until it answers. It is `dbus-daemon`, or
+/// `dbus-broker` (the default of several distributions) with `BUGLE_TEST_BUS=dbus-broker`.
+fn start_bus(folder: &Folder) -> Bus {
+    let mut command = match std::env::var("BUGLE_TEST_BUS").as_deref() {
+        Err(_) | Ok("dbus-daemon") => {
+            let mut command = folder.command("dbus-daemon");
+            command
+                .args(["--session", "--nofork", "--address"])
+                .arg(address(&folder.socket()));
+            command
+        }
+        Ok("dbus-broker") => {
+            // It takes its socket from systemd's activation, and nothing of the environment.
+            let mut command = folder.command("systemd-socket-activate");
+            command
+                .arg("--listen")
+                .arg(folder.socket())
+                .args(["-E", "DBUS_SESSION_BUS_ADDRESS", "-E", "XDG_RUNTIME_DIR"])
+                .args(["dbus-broker-launch", "--scope", "user"]);
+            command
+        }
+        Ok(other) => panic!("BUGLE_TEST_BUS: no bus called {other:?}"),
+    };
+    let bus = Bus(Killed(command.spawn().expect("the bus is not installed")));
+    let started = Instant::now();
+    let answers = || {
+        let mut ask = folder.command("busctl");
+        ask.args(["--user", "--timeout=5", "call", "org.freedesktop.DBus", "/"]);
+        ask.args(["org.freedesktop.DBus", "GetId"]);
+        ask.output().unwrap().status.success()
+    };
+    while !answers() {
+        assert!(started.elapsed() < SOON, "the bus does not answer");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    bus
+}
+
+impl Bus {
+    /// Sends a signal to the bus: `dbus-broker` is two programs, one started by the other.
+    fn signal(&self, signal: &str) {
+        let bus = self.0.0.id().to_string();
+        let children = std::fs::read_to_string(format!("/proc/{bus}/task/{bus}/children")).unwrap();
+        let sent = Command::new("kill")
+            .args([signal, &bus])
+            .args(children.split_whitespace())
+            .status();
+        assert!(sent.unwrap().success());
+    }
 }
 
 #[test]
@@ -225,6 +263,17 @@ fn announcing_without_a_bus_or_on_one_that_hangs_returns_and_the_program_goes_on
     listen(&full, 0).unwrap();
     let _first = std::os::unix::net::UnixStream::connect(folder.socket()).unwrap();
     folder.child_test("child_announces_on_a_bus_that_hangs");
+    std::fs::remove_file(folder.socket()).unwrap();
+
+    // A real one, stopped, then on its feet again.
+    let bus = start_bus(&folder);
+    let listener = folder.listen(&["app.backup"]);
+    bus.signal("-STOP");
+    folder.child_test("child_announces_on_a_bus_that_hangs");
+    bus.signal("-CONT");
+    std::thread::sleep(A_WHILE);
+    assert_eq!(folder.announce("app.backup", "Failed", "1"), "");
+    listener.hears("app.backup Failed: 1");
 }
 
 #[test]
@@ -251,6 +300,27 @@ fn an_event_announced_just_before_the_program_ends_is_heard() {
     }
     for id in 0..50 {
         listener.hears(&format!("app.timer Finished: {id}"));
+    }
+}
+
+#[test]
+fn a_burst_is_heard_whole() {
+    let folder = Folder::new();
+    let _bus = start_bus(&folder);
+    let listener = folder.listen(&["app.timer"]);
+    folder.child_test("child_announces_a_burst");
+    // Fewer than a listener keeps waiting: none may be missing.
+    for id in 0..200 {
+        listener.hears(&format!("app.timer Finished: {id}"));
+    }
+}
+
+#[test]
+#[ignore = "run by a_burst_is_heard_whole"]
+fn child_announces_a_burst() {
+    for id in 0..200 {
+        let error = bugle::emit("app.timer", "Finished", id);
+        assert!(error.is_none(), "{id}: {error:?}");
     }
 }
 

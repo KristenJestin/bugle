@@ -13,6 +13,7 @@ specification, and what it says bugle is not is not to be added.
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test                      # Linux; needs dbus-daemon and busctl
+BUGLE_TEST_BUS=dbus-broker cargo test   # the scenarios on the other bus of Linux
 cargo deny check
 ```
 

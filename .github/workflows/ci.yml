@@ -50,6 +50,14 @@ jobs:
       - run: dbus-daemon --version && busctl --version
       - run: cargo test --no-fail-fast
       - run: cargo test --no-fail-fast --no-default-features --features tokio
+      - name: The scenarios on dbus-broker
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends dbus-broker
+          dbus-broker --version
+          cargo test --no-fail-fast --test session --examples
+        env:
+          BUGLE_TEST_BUS: dbus-broker
 
   dependencies:
     runs-on: ubuntu-24.04
