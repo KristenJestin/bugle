@@ -286,6 +286,22 @@ fn child_announces_and_listens_on_tokio() {
         let event = reader.await.unwrap().unwrap();
         assert_eq!(event.data, json!({ "id": 42 }));
     });
+
+    // The reader is dropped: its thread ends, and nothing of bugle is left.
+    let listens = || {
+        let mut tasks = std::fs::read_dir("/proc/self/task").unwrap();
+        tasks.any(|task| {
+            std::fs::read_to_string(task.unwrap().path().join("comm")).is_ok_and(|n| n == "bugle\n")
+        })
+    };
+    let dropped = Instant::now();
+    while listens() {
+        assert!(
+            dropped.elapsed() < SOON,
+            "the listener's thread is left behind"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]
