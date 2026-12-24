@@ -6,8 +6,8 @@ A timer ends, a backup fails, a download is done. One program sounds the bugle; 
 listening on the same computer hears it at once. The one that announces does not know who listens,
 or whether anybody does.
 
-> **Not released yet.** The first version, for Linux, is being written
-> ([#1](https://github.com/KristenJestin/bugle/issues/1)). What follows is what it will do.
+> **Linux only for now.** On macOS and Windows it compiles, announces nothing, and `listen` says that
+> it is not supported yet.
 
 ## In two calls
 
@@ -45,7 +45,7 @@ Your system already has a channel for this. bugle gives it two calls.
 - **Neither side knows the other.** Add a listener, or remove one: the program that announces does
   not change.
 - **It never gets in the way.** Nobody listening, no channel on this machine, a channel that hangs:
-  `emit` returns and your program goes on.
+  `emit` returns, within a quarter of a second at worst, and your program goes on.
 - **It costs nothing while nothing happens.** A listener sleeps until the system wakes it.
 
 ## What it is not
@@ -61,7 +61,7 @@ Your system already has a channel for this. bugle gives it two calls.
 
 | System | Through | |
 |---|---|---|
-| Linux | a signal on the D-Bus session bus | being written ([#1](https://github.com/KristenJestin/bugle/issues/1)) |
+| Linux | a signal on the D-Bus session bus | works |
 | macOS | distributed notifications | planned ([#2](https://github.com/KristenJestin/bugle/issues/2)) |
 | Windows | named pipes | planned ([#3](https://github.com/KristenJestin/bugle/issues/3)) |
 
@@ -83,8 +83,6 @@ dbus-monitor --session "type='signal',interface='app.timer'"
 ```
 
 ## Install
-
-Once `v0.1.0` is out:
 
 ```toml
 [dependencies]

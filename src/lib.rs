@@ -27,6 +27,14 @@
 //! - **No async runtime needed**, and any will do: `emit` is an ordinary call, and the futures of the
 //!   listening side can be awaited anywhere.
 //!
+//! # Cargo features
+//!
+//! bugle runs on no runtime, but zbus, which it uses on Linux, does not compile without one of the two
+//! it knows: `async-io` (default) or `tokio`. A program that already has zbus on tokio saves the other
+//! with `default-features = false, features = ["tokio"]`. Nothing else changes.
+//!
+//! # Systems
+//!
 //! On Linux an event is a signal on the D-Bus session bus. macOS and Windows compile, and answer
 //! [`Error::Unsupported`] for now.
 
