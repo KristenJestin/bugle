@@ -5,10 +5,10 @@ Neither knows the other.
 
 ```rust
 // in the program where it happens
-bugle::emit("app.piano", "SessionEnded", json!({ "session": 42, "score": 71 }));
+bugle::emit("app.timer", "Finished", json!({ "id": 42, "minutes": 25 }));
 
 // in any program that cares
-let mut events = bugle::listen("app.piano").await?;
+let mut events = bugle::listen("app.timer").await?;
 ```
 
 - **Nothing to install, nothing to run**: it speaks the system's own channel. On Linux, a signal on
