@@ -1,0 +1,56 @@
+name: Release
+
+# Started by hand, on main. The version is the one of Cargo.toml, and nothing else says it.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # the tag and the release
+      actions: read # the result of CI
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::A release is made from main, not from $GITHUB_REF_NAME."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The version is new
+        id: version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          if ! [[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error file=Cargo.toml::$version is not X.Y.Z."
+            exit 1
+          fi
+          status=0
+          git ls-remote --exit-code origin "refs/tags/v$version" || status=$?
+          case $status in
+            2) echo "tag=v$version" >> "$GITHUB_OUTPUT" ;;
+            0) echo "::error file=Cargo.toml::v$version is already released: raise the version first."; exit 1 ;;
+            *) echo "::error::The tags could not be read."; exit 1 ;;
+          esac
+      - name: CI is green on this commit
+        run: |
+          last=$(gh api "repos/$GH_REPO/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push" \
+            --jq '.workflow_runs[0].conclusion // "not finished"')
+          if [ "$last" != success ]; then
+            echo "::error::CI on $GITHUB_SHA: $last."
+            exit 1
+          fi
+      - name: Tag and release
+        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
