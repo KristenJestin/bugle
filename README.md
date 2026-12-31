@@ -58,6 +58,41 @@ Your system already has a channel for this. bugle gives it two calls.
   event as news, never as an order.
 - **Not for big data.** An event carries 16 KiB at most: send an identifier, not the file.
 
+## Say what you announce
+
+Whoever listens needs the names of your events, and of what they carry, before the first one comes.
+If your program has a command line, let it answer one question:
+
+```sh
+timer events --json
+```
+
+```json
+{
+  "source": "app.timer",
+  "title": "Timer",
+  "events": [
+    {
+      "name": "Finished",
+      "when": "A timer reached its end",
+      "data": { "id": "the timer's number", "minutes": "how long it ran" },
+      "example": { "id": 42, "minutes": 25 }
+    }
+  ],
+  "more": "timer show <id>"
+}
+```
+
+`source` and `name` are those you give to `emit`. `when` and each line of `data` are a few plain words,
+`example` is what a real one carries, and `more` is the command that tells the rest, if there is one.
+
+Answer at once: open nothing, start nothing, ask no service. It then works for a program that was never
+opened, and there is no file to write nor to keep up to date. Keep the list beside your calls to
+`emit`, so that one is not changed without the other.
+
+It is a convention, not a part of the library, and a program that does not follow it is heard all the
+same.
+
 ## Where it works
 
 | System | Through | |
