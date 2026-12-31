@@ -4,9 +4,22 @@
 //! once. Neither knows the other.
 //!
 //! ```no_run
+//! use bugle::{Declared, Description, Program};
 //! use serde_json::json;
 //!
-//! bugle::emit("app.timer", "Finished", json!({ "id": 42, "minutes": 25 }));
+//! const TIMER: Program = Program::new(
+//!     "app.timer",
+//!     "Timer",
+//!     &[Description {
+//!         name: "Finished",
+//!         when: "A timer reached its end",
+//!         data: &[("id", "the timer's number"), ("minutes", "how long it ran")],
+//!         example: || json!({ "id": 42, "minutes": 25 }),
+//!     }],
+//! );
+//! const FINISHED: Declared = TIMER.event("Finished");
+//!
+//! bugle::emit(FINISHED, json!({ "id": 42, "minutes": 25 }));
 //! ```
 //!
 //! ```no_run
@@ -19,6 +32,8 @@
 //! # }
 //! ```
 //!
+//! - **Declared first**: only an event its [`Program`] describes can be announced, and
+//!   [`Program::describe`] gives that description to whoever wants to listen.
 //! - **Live only**: an event nobody was listening for is gone.
 //! - **One user, one computer**: the channel is the one of the user's session. Two users of the same
 //!   computer do not hear each other.
@@ -38,11 +53,13 @@
 //! On Linux an event is a signal on the D-Bus session bus. macOS and Windows compile, and answer
 //! [`Error::Unsupported`] for now.
 
+mod declared;
 mod error;
 mod events;
 mod names;
 mod system;
 
+pub use declared::{Declared, Description, Program};
 pub use error::Error;
 pub use events::{Event, Events};
 
@@ -56,7 +73,8 @@ pub(crate) struct Filter {
     pub(crate) name: Option<String>,
 }
 
-/// Announces that `name` happened in the program `source`, with any data `serde` can write.
+/// Announces that `event` happened, with its data: any object `serde` can write whose fields are those
+/// the event declares, each of the kind its example shows.
 ///
 /// It never panics on what the system does, and it returns in a bounded time: about a millisecond as
 /// a rule, a quarter of a second at worst, when the system's channel is there and does not answer. The
@@ -66,26 +84,19 @@ pub(crate) struct Filter {
 /// When it returns `None`, the system has the event: the program can end right after. Otherwise it
 /// returns what went wrong, which most programs ignore. Nobody listening is not an error.
 ///
-/// `source` is two words or more separated by dots (`app.timer`), `name` one word (`Finished`), of
-/// letters, digits and `_`.
-///
 /// ```no_run
-/// if let Some(error) = bugle::emit("app.timer", "Finished", 42) {
+/// # use serde_json::json;
+/// # fn finished(finished: bugle::Declared) {
+/// if let Some(error) = bugle::emit(finished, json!({ "id": 42, "minutes": 25 })) {
 ///     eprintln!("not announced: {error}");
 /// }
+/// # }
 /// ```
-pub fn emit(source: &str, name: &str, data: impl serde::Serialize) -> Option<Error> {
-    let announce = || {
-        names::source(source)?;
-        names::event(name)?;
-        let data =
-            serde_json::to_string(&data).map_err(|error| Error::BadData(error.to_string()))?;
-        if data.len() > MAX_DATA {
-            return Err(Error::TooLarge(data.len()));
-        }
-        system::emit(source, name, &data)
-    };
-    announce().err()
+pub fn emit(event: Declared, data: impl serde::Serialize) -> Option<Error> {
+    let Declared { source, event } = event;
+    let json = event.written(&data, false);
+    json.and_then(|json| system::emit(source, event.name, &json))
+        .err()
 }
 
 /// Hears every event of the program `source`, from now on.

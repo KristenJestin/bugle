@@ -14,7 +14,7 @@ fn the_examples_of_the_readme_compile() {
         .skip(1)
         .map(|rest| rest.split("```").next().unwrap())
         .collect();
-    assert_eq!(blocks.len(), 2);
+    assert_eq!(blocks.len(), 5);
     for block in blocks {
         // The first line of a block may be its `use`, which stands at the top of the file.
         let block = lines(block);

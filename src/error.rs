@@ -6,7 +6,7 @@ use std::fmt;
 pub enum Error {
     /// The name of a program or of an event that no system would carry.
     BadName(String),
-    /// The data cannot be written as JSON.
+    /// The data cannot be written as JSON, or is not what the event declares.
     BadData(String),
     /// The data, once written as JSON, is this many bytes: more than [`MAX_DATA`](crate::MAX_DATA).
     TooLarge(usize),
@@ -22,7 +22,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::BadName(why) => f.write_str(why),
-            Self::BadData(why) => write!(f, "the data cannot be written as JSON: {why}"),
+            Self::BadData(why) => write!(f, "the data is refused: {why}"),
             Self::TooLarge(size) => write!(
                 f,
                 "the data is {size} bytes of JSON, {} at most: send an identifier instead",
