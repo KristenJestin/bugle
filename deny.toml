@@ -14,3 +14,5 @@ multiple-versions = "allow"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# The first release of bugle itself, for a test.
+allow-git = ["https://github.com/KristenJestin/bugle"]

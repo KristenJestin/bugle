@@ -1,4 +1,4 @@
-//! What issue #1 asks for, each on a private bus of the test's own. The bus is named to a program by
+//! What issues #1 and #7 ask for, each on a private bus of the test's own. The bus is named to a program by
 //! its environment, so what announces and listens is always a child process: the examples, or this
 //! very binary running one of its `child_` tests.
 #![cfg(target_os = "linux")]
@@ -11,11 +11,24 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
+use bugle::{Declared, Description, Program};
 use serde_json::json;
 
 const SOON: Duration = Duration::from_secs(10);
 /// Long enough for what must not come.
 const A_WHILE: Duration = Duration::from_millis(500);
+
+const TIMER: Program = Program::new(
+    "app.timer",
+    "Timer",
+    &[Description {
+        name: "Finished",
+        when: "A timer reached its end",
+        data: &[("id", "the timer's number"), ("minutes", "how long it ran")],
+        example: || json!({ "id": 42, "minutes": 25 }),
+    }],
+);
+const FINISHED: Declared = TIMER.event("Finished");
 
 /// A folder of the test's own, for the socket of its bus.
 struct Folder(PathBuf);
@@ -42,12 +55,10 @@ impl Folder {
         command
     }
 
-    fn announce(&self, source: &str, name: &str, data: &str) -> String {
-        let output = self
-            .command(example("announce"))
-            .args([source, name, data])
-            .output()
-            .unwrap();
+    /// Runs the example `timer`, and gives what it complains of.
+    fn timer(&self, args: &[&str]) -> String {
+        let mut timer = self.command(example("timer"));
+        let output = timer.args(args).output().unwrap();
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stderr).unwrap()
     }
@@ -211,14 +222,112 @@ impl Bus {
     }
 }
 
+/// What the example `listen` prints of the end of a timer of 25 minutes.
+fn finished(id: u32) -> String {
+    format!(r#"app.timer Finished: {{"id":{id},"minutes":25}}"#)
+}
+
+#[test]
+fn an_event_declared_is_announced_and_heard_and_its_description_is_the_readmes_json() {
+    let folder = Folder::new();
+    let _bus = start_bus(&folder);
+    let listener = folder.listen(&["app.timer"]);
+    let readme = |args: &[&str]| {
+        let mut readme = folder.command(example("readme"));
+        let output = readme.args(args).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    readme(&[]);
+    listener.hears(&finished(42));
+
+    let described: serde_json::Value =
+        serde_json::from_slice(&readme(&["events", "--json"])).unwrap();
+    let written = include_str!("../README.md").split("```json\n").nth(1);
+    let written = written.unwrap().split("```").next().unwrap();
+    let written: serde_json::Value = serde_json::from_str(written).unwrap();
+    assert_eq!(described, written);
+}
+
+#[test]
+fn data_with_a_field_too_many_or_missing_or_of_another_kind_or_no_object_is_refused() {
+    let folder = Folder::new();
+    let _bus = start_bus(&folder);
+    let listener = folder.listen(&["app.timer"]);
+    folder.child_test("child_announces_what_is_not_declared");
+    listener.hears_nothing();
+}
+
+#[test]
+#[ignore = "run by data_with_a_field_too_many_or_missing_or_of_another_kind_or_no_object_is_refused"]
+fn child_announces_what_is_not_declared() {
+    for (data, why) in [
+        (
+            json!({ "id": 42, "minutes": 25, "label": "tea" }),
+            r#""label" is not declared"#,
+        ),
+        (json!({ "id": 42 }), r#""minutes" is missing"#),
+        (
+            json!({ "id": 42, "minutes": null }),
+            r#""minutes" is null, not a number"#,
+        ),
+        (
+            json!({ "id": "42", "minutes": 25 }),
+            r#""id" is a text, not a number"#,
+        ),
+        (
+            json!({ "id": 42, "minute": 25 }),
+            r#""minutes" is missing, "minute" is not declared"#,
+        ),
+        (json!(42), "it is a number, not an object"),
+        (json!(null), "it is null, not an object"),
+    ] {
+        let error = bugle::emit(FINISHED, &data).expect("announced");
+        assert!(matches!(error, bugle::Error::BadData(_)), "{error:?}");
+        assert_eq!(
+            error.to_string(),
+            format!("the data is refused: Finished: {why}")
+        );
+    }
+}
+
+#[test]
+fn a_listener_of_0_1_hears_a_program_of_0_2_and_the_other_way() {
+    let folder = Folder::new();
+    let _bus = start_bus(&folder);
+    folder.child_test("child_speaks_with_0_1");
+}
+
+#[test]
+#[ignore = "run by a_listener_of_0_1_hears_a_program_of_0_2_and_the_other_way"]
+fn child_speaks_with_0_1() {
+    futures_lite::future::block_on(async {
+        let mut before = bugle_0_1::listen("app.timer").await.unwrap();
+        let mut now = bugle::listen("app.timer").await.unwrap();
+
+        let data = json!({ "id": 42, "minutes": 25 });
+        assert!(bugle::emit(FINISHED, &data).is_none());
+        let heard = before.next().await.unwrap();
+        assert_eq!((&*heard.source, &*heard.name), ("app.timer", "Finished"));
+        assert_eq!(heard.data, data);
+        assert_eq!(now.next().await.unwrap().data, data);
+
+        // Declared nowhere, and no object: heard as it always was.
+        assert!(bugle_0_1::emit("app.timer", "Paused", 42).is_none());
+        let heard = now.next().await.unwrap();
+        assert_eq!((&*heard.source, &*heard.name), ("app.timer", "Paused"));
+        assert_eq!(heard.data, 42);
+    });
+}
+
 #[test]
 fn an_event_announced_is_heard_with_its_data() {
     let folder = Folder::new();
     let _bus = start_bus(&folder);
     let listener = folder.listen(&["app.timer"]);
-    let said = folder.announce("app.timer", "Finished", r#"{"id":42,"text":"à \"b\"\n"}"#);
+    let said = folder.timer(&["start", "42", "à \"b\"\n"]);
     assert_eq!(said, "");
-    listener.hears(r#"app.timer Finished: {"id":42,"text":"à \"b\"\n"}"#);
+    listener.hears(r#"app.timer Started: {"id":42,"label":"à \"b\"\n"}"#);
 }
 
 #[test]
@@ -229,15 +338,15 @@ fn two_listeners_both_hear_it_and_a_listener_of_another_program_does_not() {
     let event = folder.listen(&["app.timer", "Finished"]);
     let all = folder.listen(&[]);
     let other = folder.listen(&["app.backup"]);
-    folder.announce("app.timer", "Started", "1");
-    folder.announce("app.timer", "Finished", "2");
+    folder.timer(&["start", "1"]);
+    folder.timer(&["finish", "1", "25"]);
     for listener in [&program, &all] {
-        listener.hears("app.timer Started: 1");
-        listener.hears("app.timer Finished: 2");
+        listener.hears(r#"app.timer Started: {"id":1,"label":null}"#);
+        listener.hears(&finished(1));
     }
-    event.hears("app.timer Finished: 2");
+    event.hears(&finished(1));
     other.hears_nothing();
-    folder.announce("app.backup", "Failed", "3");
+    folder.busctl("app.backup", "Failed", "s", "3");
     other.hears("app.backup Failed: 3");
     all.hears("app.backup Failed: 3");
 }
@@ -246,7 +355,7 @@ fn two_listeners_both_hear_it_and_a_listener_of_another_program_does_not() {
 fn announcing_without_a_bus_or_on_one_that_hangs_returns_and_the_program_goes_on() {
     let folder = Folder::new();
     let started = Instant::now();
-    let said = folder.announce("app.timer", "Finished", "1");
+    let said = folder.timer(&["clear"]);
     assert!(said.contains("cannot be used"), "{said}");
     assert!(started.elapsed() < Duration::from_secs(1));
 
@@ -267,13 +376,13 @@ fn announcing_without_a_bus_or_on_one_that_hangs_returns_and_the_program_goes_on
 
     // A real one, stopped, then on its feet again.
     let bus = start_bus(&folder);
-    let listener = folder.listen(&["app.backup"]);
+    let listener = folder.listen(&["app.timer", "Cleared"]);
     bus.signal("-STOP");
     folder.child_test("child_announces_on_a_bus_that_hangs");
     bus.signal("-CONT");
     std::thread::sleep(A_WHILE);
-    assert_eq!(folder.announce("app.backup", "Failed", "1"), "");
-    listener.hears("app.backup Failed: 1");
+    assert_eq!(folder.timer(&["clear"]), "");
+    listener.hears("app.timer Cleared: {}");
 }
 
 #[test]
@@ -281,7 +390,7 @@ fn announcing_without_a_bus_or_on_one_that_hangs_returns_and_the_program_goes_on
 fn child_announces_on_a_bus_that_hangs() {
     let started = Instant::now();
     for id in 0..50 {
-        let error = bugle::emit("app.timer", "Finished", id);
+        let error = bugle::emit(FINISHED, json!({ "id": id, "minutes": 25 }));
         assert!(matches!(error, Some(bugle::Error::TimedOut)), "{error:?}");
     }
     let took = started.elapsed();
@@ -294,12 +403,12 @@ fn an_event_announced_just_before_the_program_ends_is_heard() {
     let folder = Folder::new();
     let _bus = start_bus(&folder);
     let listener = folder.listen(&["app.timer"]);
-    // Announcing is the last thing `announce` does. Many times: a race would lose one.
+    // Announcing is the last thing `timer` does. Many times: a race would lose one.
     for id in 0..50 {
-        folder.announce("app.timer", "Finished", &id.to_string());
+        folder.timer(&["finish", &id.to_string(), "25"]);
     }
     for id in 0..50 {
-        listener.hears(&format!("app.timer Finished: {id}"));
+        listener.hears(&finished(id));
     }
 }
 
@@ -311,7 +420,7 @@ fn a_burst_is_heard_whole() {
     folder.child_test("child_announces_a_burst");
     // Fewer than a listener keeps waiting: none may be missing.
     for id in 0..200 {
-        listener.hears(&format!("app.timer Finished: {id}"));
+        listener.hears(&finished(id));
     }
 }
 
@@ -319,7 +428,7 @@ fn a_burst_is_heard_whole() {
 #[ignore = "run by a_burst_is_heard_whole"]
 fn child_announces_a_burst() {
     for id in 0..200 {
-        let error = bugle::emit("app.timer", "Finished", id);
+        let error = bugle::emit(FINISHED, json!({ "id": id, "minutes": 25 }));
         assert!(error.is_none(), "{id}: {error:?}");
     }
 }
@@ -329,9 +438,9 @@ fn a_program_without_a_runtime_announces() {
     let folder = Folder::new();
     let _bus = start_bus(&folder);
     let listener = folder.listen(&["app.timer"]);
-    // `announce` has none, and `listen` none either.
-    folder.announce("app.timer", "Finished", "1");
-    listener.hears("app.timer Finished: 1");
+    // `timer` has none, and `listen` none either.
+    folder.timer(&["finish", "1", "25"]);
+    listener.hears(&finished(1));
 }
 
 #[test]
@@ -351,10 +460,10 @@ fn child_announces_and_listens_on_tokio() {
         let mut events = bugle::listen("app.timer").await.unwrap();
         let reader = tokio::spawn(async move { events.next().await });
         tokio::task::yield_now().await;
-        let error = bugle::emit("app.timer", "Finished", json!({ "id": 42 }));
+        let error = bugle::emit(FINISHED, json!({ "id": 42, "minutes": 25 }));
         assert!(error.is_none(), "{error:?}");
         let event = reader.await.unwrap().unwrap();
-        assert_eq!(event.data, json!({ "id": 42 }));
+        assert_eq!(event.data, json!({ "id": 42, "minutes": 25 }));
     });
 
     // The reader is dropped: its thread ends, and nothing of bugle is left.
@@ -382,7 +491,7 @@ fn data_too_large_or_not_json_is_dropped_and_the_listener_goes_on() {
     let largest = format!("\"{}\"", "x".repeat(bugle::MAX_DATA - 2));
     let too_large = format!("\"{}\"", "x".repeat(bugle::MAX_DATA - 1));
 
-    let said = folder.announce("app.timer", "Finished", &too_large);
+    let said = folder.timer(&["start", "1", &too_large]);
     assert!(said.contains("16384 at most"), "{said}");
     listener.hears_nothing();
 
@@ -414,9 +523,9 @@ fn the_bus_comes_back_and_the_listener_hears_again() {
     let _bus = start_bus(&folder);
     let started = Instant::now();
     while started.elapsed() < SOON {
-        folder.announce("app.timer", "Finished", "1");
+        folder.timer(&["finish", "1", "25"]);
         if let Ok(line) = listener.lines.recv_timeout(Duration::from_millis(100)) {
-            assert_eq!(line, "app.timer Finished: 1");
+            assert_eq!(line, finished(1));
             return;
         }
     }
@@ -437,12 +546,12 @@ fn nothing_wakes_while_nothing_is_said() {
     let folder = Folder::new();
     let _bus = start_bus(&folder);
     let listener = folder.listen(&["app.timer"]);
-    folder.announce("app.timer", "Finished", "1");
-    listener.hears("app.timer Finished: 1");
+    folder.timer(&["finish", "1", "25"]);
+    listener.hears(&finished(1));
     std::thread::sleep(A_WHILE);
     let before = listener.sleeps();
     // Another program's event does not wake it either.
-    folder.announce("app.backup", "Failed", "1");
+    folder.busctl("app.backup", "Failed", "s", "1");
     std::thread::sleep(Duration::from_secs(5));
     assert_eq!(listener.sleeps(), before);
 }
