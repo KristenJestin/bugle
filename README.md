@@ -11,12 +11,31 @@ or whether anybody does.
 
 ## In two calls
 
-The program where it happens:
+The program where it happens says once what it announces:
 
 ```rust
+use bugle::{Declared, Description, Program};
 use serde_json::json;
 
-bugle::emit("app.timer", "Finished", json!({ "id": 42, "minutes": 25 }));
+const TIMER: Program = Program::new(
+    "app.timer",
+    "Timer",
+    &[Description {
+        name: "Finished",
+        when: "A timer reached its end",
+        data: &[("id", "the timer's number"), ("minutes", "how long it ran")],
+        example: || json!({ "id": 42, "minutes": 25 }),
+    }],
+)
+.more("timer show <id>");
+
+const FINISHED: Declared = TIMER.event("Finished");
+```
+
+then announces it, wherever it happens:
+
+```rust
+bugle::emit(FINISHED, json!({ "id": 42, "minutes": 25 }));
 ```
 
 Any other program that cares:
@@ -30,8 +49,12 @@ while let Some(event) = events.next().await {
 }
 ```
 
-An event is three things: **who** speaks (`app.timer`), **what** happened (`Finished`), and any
-JSON you want to send with it.
+An event is three things: **who** speaks (`app.timer`), **what** happened (`Finished`), and the
+fields that go with it, in JSON.
+
+**Only what is declared can be announced.** A name that is not in the list does not compile. Data with
+a field too many, one missing, or a text where the example shows a number is not sent, and `emit`
+returns which.
 
 ## Why
 
@@ -61,7 +84,11 @@ Your system already has a channel for this. bugle gives it two calls.
 ## Say what you announce
 
 Whoever listens needs the names of your events, and of what they carry, before the first one comes.
-If your program has a command line, let it answer one question:
+You have declared them already. If your program has a command line, let it print them:
+
+```rust
+println!("{:#}", TIMER.describe());
+```
 
 ```sh
 timer events --json
@@ -83,15 +110,29 @@ timer events --json
 }
 ```
 
-`source` and `name` are those you give to `emit`. `when` and each line of `data` are a few plain words,
-`example` is what a real one carries, and `more` is the command that tells the rest, if there is one.
+`when` and each line of `data` are a few plain words. `example` is what a real one carries, and the only
+place that says what each value is: a number, a text, a yes or no, a list or an object. `more` is the
+command that tells the rest; without one, leave `.more(…)` out.
 
-Answer at once: open nothing, start nothing, ask no service. It then works for a program that was never
-opened, and there is no file to write nor to keep up to date. Keep the list beside your calls to
-`emit`, so that one is not changed without the other.
+- **An event with no data**: `data: &[]`, `example: || json!({})`, and `json!({})` is what you announce.
+- **A field that may be absent**: end its name with `?`, as in `("label?", "what it is for")`, and show it
+  in the example. It is announced as `label`, or as null, or not at all, and its description says that it
+  may be absent.
 
-It is a convention, not a part of the library, and a program that does not follow it is heard all the
-same.
+One test holds every example to what its event declares:
+
+```rust
+#[test]
+fn every_example_is_what_its_event_declares() {
+    TIMER.check().unwrap();
+}
+```
+
+Answer `events --json` at once: open nothing, start nothing, ask no service. It then works for a program
+that was never opened, and there is no file to write nor to keep up to date.
+
+The command is a convention, and a listener is held to nothing: a program that does not answer it, or a
+script that declares nothing, is heard all the same.
 
 ## Where it works
 
@@ -122,7 +163,7 @@ dbus-monitor --session "type='signal',interface='app.timer'"
 
 ```toml
 [dependencies]
-bugle = { git = "https://github.com/KristenJestin/bugle", tag = "v0.1.0" }
+bugle = { git = "https://github.com/KristenJestin/bugle", tag = "v0.2.0" }
 ```
 
 Versions follow [semantic versioning](https://semver.org). Until 1.0, a minor version may change the

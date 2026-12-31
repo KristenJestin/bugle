@@ -17,11 +17,12 @@ BUGLE_TEST_BUS=dbus-broker cargo test   # the scenarios on the other bus of Linu
 cargo deny check
 ```
 
-CI runs these, with both zbus features, and checks that macOS and Windows compile.
+CI runs these, with both zbus features, and runs `cargo test --lib` on macOS and Windows.
 
 ## Where things are
 
 - `src/lib.rs`: the calls, and their documentation. Nothing public names a system's own channel.
+- `src/declared.rs`: what a program declares, and what is announced held to it.
 - `src/events.rs`: the bounded queue between what hears and what reads, the same for every system.
 - `src/system/<system>.rs`: one module a system, with `emit` and `listen`.
 - `tests/session.rs`: the scenarios, each on a private bus.
